@@ -1,6 +1,6 @@
 name: Release
 
-# Only a pushed tag builds a release: push a tag like v0.2.0 that matches "version" in
+# Only a pushed tag builds a release: push a tag like v0.4.0 that matches "version" in
 # manifest.json and this workflow tests, builds the exe, smoke-tests it and publishes release
 # v<version> with the ready-to-import plugin zip (Pal Engine's integration updater reads the
 # latest release). Pushes to main without a tag build nothing.
@@ -18,27 +18,48 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check the tag matches the manifest
+      - name: Check the tag matches the manifest and the app
         shell: pwsh
         run: |
           $version = (Get-Content manifest.json -Raw | ConvertFrom-Json).version
           if ("v$version" -ne "${{ github.ref_name }}") {
             throw "Tag ${{ github.ref_name }} does not match manifest.json version $version"
           }
+          $conf = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($conf -ne $version) { throw "tauri.conf.json version $conf does not match $version" }
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.13"
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: Audit dependencies
+        shell: pwsh
+        run: |
+          npm audit --omit=dev --audit-level=moderate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo audit --file src-tauri/Cargo.lock
 
       - name: Tests
         shell: pwsh
         run: |
-          python -m pip install -r requirements-dev.txt
-          python -m pytest -q
+          npm ci
+          npm run ui:build
+          npm test
+          cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build plugin zip
         shell: pwsh
-        run: ./build_exe.ps1 -Clean -Python python
+        run: ./build_exe.ps1 -Clean
 
       - name: Smoke test
         shell: pwsh

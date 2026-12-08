@@ -1,6 +1,6 @@
-venv/
-__pycache__/
-.pytest_cache/
-build/
 dist/
 *.zip
+node_modules/
+ui/dist/
+src-tauri/target/
+src-tauri/gen/

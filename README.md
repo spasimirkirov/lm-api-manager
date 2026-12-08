@@ -2,8 +2,8 @@
 
 A small local gateway for Pal Engine that lets you use **your own** AI provider accounts for
 chat, vision, pictures and voices (OpenAI, DeepSeek, OpenRouter, Groq, Mistral, Ollama Cloud,
-Google Gemini, Anthropic, DeepInfra, Together AI, Fireworks AI, ElevenLabs, or any other
-OpenAI-compatible endpoint). You keep your API keys in this add-on and Pal Engine never sees
+Google Gemini, Anthropic, DeepInfra, Together AI, Fireworks AI, ElevenLabs, LM Studio or Ollama
+on another computer in your home network, or any other OpenAI-compatible endpoint). You keep your API keys in this add-on and Pal Engine never sees
 them. Pal Engine sends its requests to this add-on, which adds your key and forwards them to
 the provider you chose.
 
@@ -25,8 +25,9 @@ By hand (Add Zip):
 Then:
 
 1. Click **Open settings** on the integration. The **LM API Manager** window opens (maximized):
-   your providers on the left, the selected one on the right. Click **Add provider**, paste its API
-   key and click **Test connection**.
+   your providers on the left, the selected one on the right. Click **Add provider**, pick one from
+   the catalog, paste its API key, click **Test and load models**, tick the models Pal Engine may
+   use and click **Add provider**.
 2. In **Settings › AI Models**, pick **LM API Manager** as the chat provider and choose a model.
 
 Updates: Pal Engine checks this repository for new releases. When one is out, **Settings ›
@@ -49,7 +50,9 @@ LmApiManager.exe --version       Print the version (to a pipe: the exe has no co
 ### Providers
 
 The settings window offers these presets (they fill the base URL; each shows a short description,
-its services and a link to get an API key) and **Custom** for anything else. Services are only
+its services and a link to get an API key) and **Custom** for anything else. Every connection has a
+**Name** (Pal Engine's model lists show it) and its address as **Address**, **Port** and path.
+Pal Engine 0.9.9+ reaches LM Studio, Ollama and speech servers only through these connections. Services are only
 enabled where the provider's official documentation confirms them (sources below).
 
 | Preset | Base URL | Services |
@@ -66,25 +69,48 @@ enabled where the provider's official documentation confirms them (sources below
 | Together AI | `https://api.together.ai/v1` | chat, vision, voice (TTS), pictures |
 | Fireworks AI | `https://api.fireworks.ai/inference/v1` | chat, vision |
 | ElevenLabs | `https://api.elevenlabs.io` | voice (TTS) only (own adapter, not OpenAI-compatible) |
+| LM Studio (section Local) | `http://localhost:1234/v1`, or another computer's address | chat, vision; key optional |
+| Ollama (Local) | `http://localhost:11434/v1`, or another computer's address | chat, vision; no key |
+| Custom (OpenAI-compatible) | you type it | any; key optional |
+
+### Another computer in your home network
+
+Run LM Studio or Ollama on a laptop or a second PC and use its models from this one, for example
+chat on this PC and vision on the laptop:
+
+- **LM Studio** on the other computer: Developer › Server, turn on **Serve on Local Network**.
+- **Ollama** on the other computer: set the environment variable `OLLAMA_HOST=0.0.0.0` and restart Ollama.
+- Allow the port (1234 or 11434) in that computer's firewall for private networks.
+- Here: **Add provider › Local › LM Studio** (or **Ollama (Local)**), click **Change** next to the
+  address and type the other computer's address and port (`192.168.1.20`, `1234`), **Test and load
+  models**, tick the models. (Connections saved by 0.3.x as "on another computer" keep working.)
+
+Plain `http://` is accepted only for this computer and home-network addresses (`10.x`, `172.16–31.x`,
+`192.168.x`, `169.254.x`, `100.64–127.x` (Tailscale), IPv6 `fc00::/7` and `fe80::/10`, a bare
+computer name, `.local`, `.lan`, `.home.arpa`, `.internal`). Internet addresses must use `https://`.
+A key is never sent over plain http to another computer unless you tick **Send the key over my
+home network** for that provider (the server refuses with `insecure_key` otherwise).
 
 Models appear in Pal Engine as `<provider id>/<model>`, e.g. `deepseek/deepseek-chat` or
 `openrouter/openai/gpt-4o`.
 
 ### Registering models
 
-In the settings, **Test connection** loads the provider's models into one table: a row per
-model, with the columns **Model | Chat | Vision | Voice (TTS) | Pictures | Price**. Click a
-checkbox to tick that service for the model; vision always comes with chat. Clicking the model
+In the settings, **Test and load models** loads the provider's models into one table: a row per
+model, with the columns **Model | Chat | Vision | Voice | Pictures** (a **free** badge where the
+provider reports it). An opened provider loads its models on its own. Click a
+checkbox to tick that service for the model; vision always comes with chat, and can be ticked for
+any provider that has chat (a provider may add a model that sees pictures before our list knows it). Clicking the model
 name ticks the services guessed from it (`flux`, `sdxl`, `stable-diffusion` = pictures; `tts`,
-`kokoro`, `eleven` = voice; `-vl`, `vision`, `gpt-4o`, `gemini` = chat + vision; anything else =
-chat) and clicks again to untick it. Nothing is ticked on its own. **Filter**, **Show ticked
-only** and **Clear ticks** work on the table, and the count under it reads "N of M ticked".
+`kokoro`, `eleven` = voice; `-vl`, `vision`, `gpt-4o`, `gemini`, `llava`, `pixtral` = chat + vision;
+anything else = chat) and clicks again to untick it. Nothing is ticked on its own. **Filter** and
+**Ticked only** work on the table, and the count above it reads "N of M ticked".
 
 - A model counts as ticked when at least one service is checked, and **only ticked models are
   given to Pal Engine** (`/v1/models` and routing). Nothing ticked means no models. (Before 0.3.1
   a chat provider with nothing ticked gave all its models; that rule is gone.)
 - Update from 0.3.0 or older: a saved provider with no ticks keeps working. The first time the
-  model list is requested (or Test connection is used in its window) all its known models are
+  model list is requested all its known models are
   ticked for chat once, and that is saved, so nothing breaks.
 - A model is marked **(free)** only when the provider itself reports it, with a `:free` id or a
   zero price in its model list (OpenRouter does).
@@ -95,11 +121,14 @@ The provider list (no keys) is saved in `%APPDATA%\PalEngine\lm-api-manager\prov
 
 ## Security model
 
-- **Keys** live only in Windows Credential Manager (through `keyring`, protected by DPAPI). They
+- **Keys** live only in the Windows Credential Manager, encrypted by Windows (DPAPI) for your user
+  on this computer (entries `PalEngine.LmApiManager:<provider id>`, not roaming). Keys saved by
+  0.3.x and older move there on first read and the old entry is deleted. They
   are never written to a file, a log, stdout or stderr, and are never sent back to Pal Engine.
   The settings window shows only the last four characters of a saved key.
 - A key is sent only in the request to its own provider. The base URL must use `https://`
-  (plain `http://` is accepted only for this computer).
+  (plain `http://` is accepted only for this computer and the home network, and a key goes over
+  it to another computer only when you allow it; see "Another computer in your home network").
 - **The server** listens on `127.0.0.1` only, on a port picked by the system.
 - Every request must carry `Authorization: Bearer <session token>`. Pal Engine creates a new
   random token on every start and passes it in the `PAL_ENGINE_SESSION_TOKEN` environment
@@ -116,7 +145,7 @@ The provider list (no keys) is saved in `%APPDATA%\PalEngine\lm-api-manager\prov
 On start the server prints one line to stdout:
 
 ```json
-{"event": "ready", "port": 50123, "version": "0.3.1", "protocol": 1}
+{"event": "ready", "port": 50123, "version": "0.4.0", "protocol": 1}
 ```
 
 | Endpoint | Purpose |
@@ -133,10 +162,16 @@ Errors use the OpenAI shape `{"error": {"message", "type", "code"}}`, for exampl
 `upstream_unreachable`, `missing_api_key`, `provider_not_found`, `model_not_found`,
 `upstream_bad_response`. Keys never appear in an error message.
 
+A busy provider (HTTP 429 or 503) is tried again up to twice, after its `Retry-After` (up to 8 s)
+or 1 s and 2 s; a connection that could not be made is tried once more after 0.5 s. Nothing else
+is repeated: after a 500, 502, 504 or a timeout the request may have run (and been billed), so the
+error goes back to Pal Engine. Each provider's model list is asked again after 60 s at most;
+changing its ticks, address or key refreshes it at once.
+
 ### Sources (official documentation)
 
 - OpenAI: [text to speech](https://developers.openai.com/api/docs/guides/text-to-speech) (`/v1/audio/speech`, voices, formats), [image generation](https://developers.openai.com/api/docs/guides/image-generation) (Image API, `b64_json`). The API reference pages returned 403 here, so `response_format` handling for DALL-E vs `gpt-image` is from the API's known behaviour, not re-checked.
-- DeepSeek: [API docs](https://api-docs.deepseek.com/) (chat only).
+- DeepSeek: [API docs](https://api-docs.deepseek.com/) (chat; tick Vision for a model that sees pictures).
 - Groq: [text to speech](https://console.groq.com/docs/text-to-speech) (`/openai/v1/audio/speech`, Orpheus models; voice list is only the docs' examples).
 - Google Gemini: [OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai) (chat, `images/generations` with `b64_json`, models; no speech).
 - OpenRouter: [image generation](https://openrouter.ai/docs/features/multimodal/image-generation) (its own `/api/v1/images`, not the OpenAI path: pictures not enabled).
@@ -154,21 +189,37 @@ vision input of each provider's individual models (vision is per model, set by y
 
 ## Development
 
+Tauri 2: the gateway and the window are one Rust program (`src-tauri/`), the window's page is
+React (`ui/`). Needs Node 22+ and Rust (stable, MSVC).
+
 ```
-py -3.13 -m venv venv
-venv\Scripts\python -m pip install -r requirements-dev.txt
-venv\Scripts\python -m pytest -q
-./build_exe.ps1            # builds dist\LmApiManager.exe and the plugin zip
-./scripts/smoke_test.ps1   # checks the built exe's handshake
+npm install
+npm test                                 # the page's logic (node:test)
+npm run ui:build && cargo test --manifest-path src-tauri/Cargo.toml
+npx tauri dev                            # the settings window with live reload
+./build_exe.ps1                          # builds dist\LmApiManager.exe and the plugin zip
+./scripts/smoke_test.ps1                 # checks the built exe's handshake
+npm audit --omit=dev; cargo audit --file src-tauri/Cargo.lock   # known vulnerabilities
 ```
+
+The `Tests` workflow (every push to `main`, every pull request and weekly) and the `Release`
+workflow also run `npm audit` and `cargo audit` (RustSec): a known vulnerability in a package the
+app ships stops them. Provider calls use reqwest 0.13 with Windows' own TLS (SChannel), the same
+version Tauri uses, so the exe carries one HTTP client.
+
+`--serve` never starts the window or WebView2: it is a plain HTTP server (axum, reqwest). The
+window talks to the providers only through the app's own commands (`src-tauri/src/settings.rs`);
+no command ever returns a saved key, only its last four characters.
 
 ## Releases
 
-Bump `version` in `manifest.json` and in `lm_provider/__init__.py`, merge to `main`, then push a
-matching tag (`git tag v0.3.1 && git push origin v0.3.1`). The `Release` workflow runs the
+Bump `version` in `manifest.json`, `package.json`, `src-tauri/Cargo.toml` and
+`src-tauri/tauri.conf.json`, merge to `main`, then push a
+matching tag (`git tag v0.4.0 && git push origin v0.4.0`). The `Release` workflow runs the
 tests, builds the exe, smoke-tests it and publishes the release with the plugin zip. Pushes
 without a tag build nothing.
 
 ## License
 
-MIT (`LICENSE`). Bundled libraries: aiohttp (Apache-2.0), keyring (MIT) and their dependencies.
+MIT (`LICENSE`). Built with Tauri (MIT/Apache-2.0), axum and reqwest (MIT), React (MIT) and their
+dependencies. The window needs Microsoft Edge WebView2 (part of Windows 10 and 11).

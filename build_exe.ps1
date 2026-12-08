@@ -1,13 +1,12 @@
 param(
-    [switch]$Clean,
-    # Python launcher to use; the release workflow passes 'python' (actions/setup-python).
-    [string]$Python = 'py'
+    [switch]$Clean
 )
 
 $ErrorActionPreference = 'Stop'
+Set-Location $PSScriptRoot
 
 if ($Clean) {
-    Remove-Item -Recurse -Force build, dist -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force dist, ui\dist -ErrorAction SilentlyContinue
 }
 
 # Native tools write notices to stderr; Windows PowerShell 5.1 would stop on them, so they
@@ -19,13 +18,16 @@ function Invoke-Native([string]$What, [scriptblock]$Command) {
     if ($LASTEXITCODE -ne 0) { throw "$What failed with exit code $LASTEXITCODE" }
 }
 
-Invoke-Native 'pip install' { & $Python -m pip install -r requirements.txt pyinstaller }
-Invoke-Native 'PyInstaller' { & $Python -m PyInstaller --clean --noconfirm LmApiManager.spec }
+Invoke-Native 'npm ci' { npm ci }
+# Builds the page (ui\dist) and the one exe that holds it; no installer.
+Invoke-Native 'tauri build' { npx tauri build --no-bundle }
 
 $manifest = Get-Content (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
-$version = if ($manifest.version) { [string]$manifest.version } else { '0.0.0' }
+$version = [string]$manifest.version
 $dist = Join-Path $PSScriptRoot 'dist'
+New-Item -ItemType Directory -Force $dist | Out-Null
 $exePath = Join-Path $dist 'LmApiManager.exe'
+Copy-Item (Join-Path $PSScriptRoot 'src-tauri\target\release\lm-api-manager.exe') $exePath -Force
 
 # The exe and the manifest must name the same version (the updater compares the manifest).
 # The exe has no console, so its output is read through a pipe (as Pal Engine does).
@@ -43,18 +45,15 @@ Copy-Item (Join-Path $PSScriptRoot 'LICENSE') (Join-Path $dist 'LICENSE.txt') -F
 
 $zipPath = Join-Path $dist "LmApiManager-$version.zip"
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-
 Push-Location $dist
 try {
-    Compress-Archive -Path @(
-        'LmApiManager.exe',
-        'manifest.json',
-        'README.md',
-        'LICENSE.txt'
-    ) -DestinationPath $zipPath -CompressionLevel Optimal
+    Compress-Archive -Path @('LmApiManager.exe', 'manifest.json', 'README.md', 'LICENSE.txt') `
+        -DestinationPath $zipPath -CompressionLevel Optimal
 } finally {
     Pop-Location
 }
 
+$hash = (Get-FileHash $exePath -Algorithm SHA256).Hash.ToLower()
 Write-Host ''
 Write-Host 'Plugin zip:' $zipPath
+Write-Host 'LmApiManager.exe SHA-256:' $hash
