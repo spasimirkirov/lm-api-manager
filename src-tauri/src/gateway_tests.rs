@@ -285,3 +285,30 @@ async fn a_busy_provider_is_tried_again_but_a_failed_request_is_not() {
     assert_eq!(failed.status(), 502);
     assert_eq!(seen.count(), before + 1, "a 500 may have run the request: never sent twice");
 }
+
+#[tokio::test]
+async fn the_purpose_goes_to_own_servers_only() {
+    let (fake_url, seen) = start_fake().await;
+    let base = format!("{fake_url}/v1");
+    let gw = start_gateway(
+        vec![
+            provider("own", "lmstudio-local", &base, &[("m1", &["chat"])]),
+            provider("cloud", "openai", &base, &[("m1", &["chat"])]),
+        ],
+        &[("cloud", KEY_B)],
+    )
+    .await;
+    let send = |model: &str, purpose: &str| {
+        gw.post("/v1/chat/completions", json!({"model": model, "messages": []})).header("X-Pal-Purpose", purpose.to_string()).send()
+    };
+
+    assert_eq!(send("own/m1", "summary").await.unwrap().status(), 200);
+    assert_eq!(seen.last().1.get("x-pal-purpose").unwrap(), "summary");
+
+    assert_eq!(send("cloud/m1", "summary").await.unwrap().status(), 200);
+    assert!(seen.last().1.get("x-pal-purpose").is_none());
+
+    // Anything but a short lowercase word is dropped.
+    assert_eq!(send("own/m1", "Summary; x=1").await.unwrap().status(), 200);
+    assert!(seen.last().1.get("x-pal-purpose").is_none());
+}

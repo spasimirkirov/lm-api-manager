@@ -7,7 +7,9 @@
 //! - any request with an Origin header is refused and no CORS headers are sent, so a web page
 //!   open in a browser cannot use the gateway;
 //! - a key is added only to the upstream request of the provider the model prefix names, and
-//!   never over plain http to another computer unless the user allowed exactly that.
+//!   never over plain http to another computer unless the user allowed exactly that;
+//! - Pal Engine's X-Pal-Purpose (what a chat request is for: chat, summary, vision…) goes on only
+//!   to the user's own servers (LM Studio, Ollama, custom), never to a cloud account.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -15,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Query, Request, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -41,6 +43,22 @@ const SPEECH_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_IMAGE_BYTES: usize = 40 * 1024 * 1024;
 const MAX_AUDIO_BYTES: usize = 64 * 1024 * 1024;
 /// Upstream response headers worth passing on; the rest (cookies, server ids) stay behind.
+/// What a request from Pal Engine is for. Passed on to the user's own servers only.
+pub const PURPOSE_HEADER: &str = "x-pal-purpose";
+
+/// The X-Pal-Purpose value to pass on to `provider`, or None: never to a cloud account, and only
+/// a short lowercase word (letters, digits, _ and -), so nothing else can ride along.
+pub fn purpose_for(provider: &Provider, incoming: &HeaderMap) -> Option<HeaderValue> {
+    if provider.preset().map(|p| p.category == "cloud").unwrap_or(false) {
+        return None;
+    }
+    let value = incoming.get(PURPOSE_HEADER)?.to_str().ok()?.trim();
+    let ok = !value.is_empty()
+        && value.len() <= 32
+        && value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+    if ok { HeaderValue::from_str(value).ok() } else { None }
+}
+
 const PASS_HEADERS: [&str; 4] = ["content-type", "cache-control", "x-request-id", "openai-processing-ms"];
 
 pub struct AppState {
@@ -215,7 +233,7 @@ impl Drop for DoneLog {
     }
 }
 
-async fn chat_completions(State(state): State<Shared>, raw: Bytes) -> Response {
+async fn chat_completions(State(state): State<Shared>, incoming: HeaderMap, raw: Bytes) -> Response {
     let mut body = match parse_object(&raw) {
         Ok(body) => body,
         Err(response) => return response,
@@ -233,6 +251,9 @@ async fn chat_completions(State(state): State<Shared>, raw: Bytes) -> Response {
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::ACCEPT, if stream { "text/event-stream" } else { "application/json" })
         .body(serde_json::to_vec(&body).unwrap_or_default());
+    if let Some(purpose) = purpose_for(&provider, &incoming) {
+        request = request.header(HeaderName::from_static(PURPOSE_HEADER), purpose);
+    }
     if !stream {
         request = request.timeout(TOTAL_TIMEOUT);
     }
