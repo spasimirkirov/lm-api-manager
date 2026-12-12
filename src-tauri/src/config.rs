@@ -18,7 +18,7 @@ use url::{Host, Url};
 use crate::presets::{preset_for, preset_services, Preset};
 use crate::vault::Vault;
 
-pub const SERVICES: [&str; 4] = ["chat", "vision", "tts", "images"];
+pub const SERVICES: [&str; 5] = ["chat", "vision", "tts", "images", "stt"];
 pub const FILE_VERSION: u64 = 2;
 const CONFIG_DIR_NAME: &str = "lm-api-manager";
 const LEGACY_CONFIG_DIR_NAME: &str = "lm-open-ai-provider";

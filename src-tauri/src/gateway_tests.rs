@@ -58,6 +58,7 @@ async fn fake(State(seen): State<Seen>, uri: Uri, headers: HeaderMap, body: Byte
         "/v1/chat/completions" => Json(json!({"ok": true, "model": request["model"]})).into_response(),
         "/v1/images/generations" => Json(json!({"data": [{"b64_json": "aGk="}]})).into_response(),
         "/v1/audio/speech" => ([("content-type", "audio/mpeg")], "ID3audio").into_response(),
+        "/v1/audio/transcriptions" => Json(json!({"text": " szia, hogy vagy? "})).into_response(),
         path if path.starts_with("/v1/text-to-speech/") => ([("content-type", "audio/mpeg")], "ID3eleven").into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
@@ -311,4 +312,50 @@ async fn the_purpose_goes_to_own_servers_only() {
     // Anything but a short lowercase word is dropped.
     assert_eq!(send("own/m1", "Summary; x=1").await.unwrap().status(), 200);
     assert!(seen.last().1.get("x-pal-purpose").is_none());
+}
+
+#[tokio::test]
+async fn a_recording_goes_to_the_hearing_model_as_multipart() {
+    let (fake_url, seen) = start_fake().await;
+    let base = format!("{fake_url}/v1");
+    let gw = start_gateway(
+        vec![
+            provider("own", "tts-server", &base, &[("whisper-large-v3", &["stt"]), ("kokoro", &["tts"])]),
+            provider("cloud", "openai", &base, &[("whisper-1", &["stt"])]),
+        ],
+        &[("cloud", KEY_B)],
+    )
+    .await;
+    let send = |model: &str| {
+        gw.client
+            .post(format!("{}/v1/audio/transcriptions?model={model}&language=HU&prompt=Suki", gw.url))
+            .bearer_auth(TOKEN)
+            .header("content-type", "audio/wav")
+            .header("X-Pal-Purpose", "transcription")
+            .body(b"RIFFfakewav".to_vec())
+            .send()
+    };
+
+    let reply: Value = send("own/whisper-large-v3").await.unwrap().json().await.unwrap();
+    assert_eq!(reply["text"], "szia, hogy vagy?");
+    let (path, headers, body) = seen.last();
+    assert_eq!(path, "/v1/audio/transcriptions");
+    assert!(headers.get("content-type").unwrap().to_str().unwrap().starts_with("multipart/form-data"));
+    assert_eq!(headers.get("x-pal-purpose").unwrap(), "transcription");
+    let text = String::from_utf8_lossy(&body);
+    assert!(text.contains("RIFFfakewav"));
+    assert!(text.contains("name=\"model\"\r\n\r\nwhisper-large-v3"));
+    assert!(text.contains("name=\"language\"\r\n\r\nhu"));
+    assert!(text.contains("name=\"prompt\"\r\n\r\nSuki"));
+
+    // An online account gets its key, not the purpose.
+    send("cloud/whisper-1").await.unwrap();
+    let (_, headers, _) = seen.last();
+    assert_eq!(headers.get("authorization").unwrap(), &format!("Bearer {KEY_B}"));
+    assert!(headers.get("x-pal-purpose").is_none());
+
+    // A model not ticked for Hearing is refused.
+    let before = seen.count();
+    assert_eq!(send("own/kokoro").await.unwrap().status(), 404);
+    assert_eq!(seen.count(), before);
 }

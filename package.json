@@ -1,7 +1,7 @@
 {
   "name": "lm-api-manager",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.5.0",
   "type": "module",
   "scripts": {
     "ui:dev": "vite ui",

@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-pub const ALL_SERVICES: &[&str] = &["chat", "vision", "tts", "images"];
+pub const ALL_SERVICES: &[&str] = &["chat", "vision", "tts", "images", "stt"];
 const CHAT_VISION: &[&str] = &["chat", "vision"];
 const OPENAI_VOICES: &[&str] = &[
     "alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar",
@@ -106,9 +106,9 @@ pub const PRESETS: &[Preset] = &[
         id: "groq",
         name: "Groq",
         base_url: "https://api.groq.com/openai/v1",
-        services: &["chat", "vision", "tts"],
+        services: &["chat", "vision", "tts", "stt"],
         voices: &["troy", "hannah", "austin"],
-        description: "Very fast open models on custom chips, plus Orpheus voices.",
+        description: "Very fast open models on custom chips, plus Orpheus voices and Whisper speech recognition.",
         key_url: "https://console.groq.com/keys",
         pricing_url: "https://groq.com/pricing",
         ..BASE
@@ -238,10 +238,10 @@ pub const PRESETS: &[Preset] = &[
         id: "tts-server",
         name: "My speech server",
         category: "custom",
-        services: &["tts"],
+        services: &["tts", "stt"],
         address_hint: "http://192.168.1.20:8880/v1",
         key_optional: true,
-        description: "Your own OpenAI-compatible speech server (Kokoro-FastAPI, openedai-speech, a GPU box), here or on another computer.",
+        description: "Your own OpenAI-compatible speech server, for voices (Kokoro-FastAPI, openedai-speech) or speech recognition (speaches, faster-whisper-server, LocalAI), here or on another computer.",
         ..BASE
     },
 ];

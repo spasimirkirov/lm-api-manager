@@ -9,7 +9,8 @@
 //! - a key is added only to the upstream request of the provider the model prefix names, and
 //!   never over plain http to another computer unless the user allowed exactly that;
 //! - Pal Engine's X-Pal-Purpose (what a chat request is for: chat, summary, vision…) goes on only
-//!   to the user's own servers (LM Studio, Ollama, custom), never to a cloud account.
+//!   to the user's own servers (LM Studio, Ollama, custom), never to a cloud account;
+//! - a recording to transcribe (Hearing, stt) goes only to the provider its model names, like a chat.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -40,6 +41,9 @@ const MAX_REQUEST_BYTES: usize = 20 * 1024 * 1024; // chat requests can carry ba
 const MODELS_CACHE: Duration = Duration::from_secs(60);
 const IMAGES_TIMEOUT: Duration = Duration::from_secs(120);
 const SPEECH_TIMEOUT: Duration = Duration::from_secs(120);
+const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(90);
+/// The longest recording to transcribe (OpenAI's own limit is 25 MB).
+const MAX_TRANSCRIBE_BYTES: usize = 25 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 40 * 1024 * 1024;
 const MAX_AUDIO_BYTES: usize = 64 * 1024 * 1024;
 /// Upstream response headers worth passing on; the rest (cookies, server ids) stay behind.
@@ -461,6 +465,98 @@ async fn audio_speech(State(state): State<Shared>, raw: Bytes) -> Response {
     }
 }
 
+/// What a transcription request sends upstream: the language and prompt only when set, short.
+pub fn transcription_fields(query: &HashMap<String, String>) -> Vec<(&'static str, String)> {
+    let mut fields = Vec::new();
+    if let Some(language) = query.get("language").map(|l| l.trim().to_ascii_lowercase()) {
+        if !language.is_empty() && language.len() <= 8 && language.chars().all(|c| c.is_ascii_alphabetic() || c == '-') {
+            fields.push(("language", language));
+        }
+    }
+    if let Some(prompt) = query.get("prompt").map(|p| p.trim()) {
+        if !prompt.is_empty() {
+            fields.push(("prompt", prompt.chars().take(1000).collect()));
+        }
+    }
+    fields
+}
+
+/// The text of a transcription reply ({"text": ...}, or plain text from a server that ignores
+/// response_format).
+pub fn transcription_text(raw: &[u8]) -> Option<String> {
+    let text = match serde_json::from_slice::<Value>(raw) {
+        Ok(data) => data.get("text").and_then(Value::as_str)?.to_string(),
+        Err(_) => String::from_utf8(raw.to_vec()).ok()?,
+    };
+    Some(text.trim().to_string())
+}
+
+/// POST /v1/audio/transcriptions?model=<provider>/<model>&language=hu&prompt=...
+/// The body is the recording itself (audio/wav from Pal Engine); it goes on to the provider as the
+/// usual OpenAI multipart request (file, model, response_format=json). Speech recognition on a
+/// server of the user's own (speaches, faster-whisper-server, LocalAI, a GPU box) or an online
+/// account, for a model ticked for Hearing (stt).
+async fn audio_transcriptions(
+    State(state): State<Shared>,
+    Query(query): Query<HashMap<String, String>>,
+    incoming: HeaderMap,
+    raw: Bytes,
+) -> Response {
+    let (provider, upstream_model, key) = match resolve(&state, query.get("model").map(String::as_str), "stt") {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    if raw.is_empty() {
+        return error_response(400, "The recording is missing.", "invalid_input", "invalid_request_error");
+    }
+    let content_type = incoming
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| v.starts_with("audio/"))
+        .unwrap_or("audio/wav")
+        .to_string();
+    let file_name = if content_type.contains("mpeg") { "speech.mp3" } else { "speech.wav" };
+    let started = Instant::now();
+    let result: Result<String, UpstreamError> = async {
+        let part = reqwest::multipart::Part::bytes(raw.to_vec())
+            .file_name(file_name)
+            .mime_str(&content_type)
+            .map_err(|_| UpstreamError::new(400, "The recording type is not supported.".to_string(), "invalid_input", "invalid_request_error"))?;
+        let mut form = reqwest::multipart::Form::new()
+            .part("file", part)
+            .text("model", upstream_model.clone())
+            .text("response_format", "json");
+        for (name, value) in transcription_fields(&query) {
+            form = form.text(name, value);
+        }
+        let mut request = state
+            .client
+            .post(upstream_url(&provider, "audio/transcriptions"))
+            .headers(auth_headers(&provider, &key))
+            .multipart(form)
+            .timeout(TRANSCRIBE_TIMEOUT);
+        if let Some(purpose) = purpose_for(&provider, &incoming) {
+            request = request.header(HeaderName::from_static(PURPOSE_HEADER), purpose);
+        }
+        let response = request.send().await.map_err(|e| connection_error(&provider, &e))?;
+        let status = response.status().as_u16();
+        let body = read_limited(response, MAX_ERROR_BODY * 64).await.map_err(|e| connection_error(&provider, &e))?;
+        if status != 200 {
+            return Err(map_status(&provider, status, &body[..body.len().min(MAX_ERROR_BODY)], &state.store.all_keys()));
+        }
+        transcription_text(&body)
+            .ok_or_else(|| UpstreamError::new(502, format!("{} did not send text.", provider.name), "upstream_bad_response", "api_error"))
+    }
+    .await;
+    match result {
+        Ok(text) => {
+            info!("Transcription via {} done in {:.1} s", provider.id, started.elapsed().as_secs_f64());
+            Json(json!({"text": text})).into_response()
+        }
+        Err(error) => gateway_error(&provider, error, "Transcription"),
+    }
+}
+
 async fn audio_voices(State(state): State<Shared>, Query(query): Query<HashMap<String, String>>) -> Response {
     let (provider, _model, key) = match resolve(&state, query.get("model").map(String::as_str), "tts") {
         Ok(found) => found,
@@ -536,6 +632,7 @@ pub fn router(state: Shared) -> Router {
         .route("/v1/images/generations", post(images_generations))
         .route("/v1/audio/speech", post(audio_speech))
         .route("/v1/audio/voices", get(audio_voices))
+        .route("/v1/audio/transcriptions", post(audio_transcriptions).layer(DefaultBodyLimit::max(MAX_TRANSCRIBE_BYTES)))
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .with_state(state)

@@ -1,7 +1,7 @@
 # LM API Manager
 
 A small local gateway for Pal Engine that lets you use **your own** AI provider accounts for
-chat, vision, pictures and voices (OpenAI, DeepSeek, OpenRouter, Groq, Mistral, Ollama Cloud,
+chat, vision, pictures, voices and speech recognition (OpenAI, DeepSeek, OpenRouter, Groq, Mistral, Ollama Cloud,
 Google Gemini, Anthropic, DeepInfra, Together AI, Fireworks AI, ElevenLabs, LM Studio or Ollama
 on another computer in your home network, or any other OpenAI-compatible endpoint). You keep your API keys in this add-on and Pal Engine never sees
 them. Pal Engine sends its requests to this add-on, which adds your key and forwards them to
@@ -57,10 +57,10 @@ enabled where the provider's official documentation confirms them (sources below
 
 | Preset | Base URL | Services |
 |---|---|---|
-| OpenAI | `https://api.openai.com/v1` | chat, vision, voice (TTS), pictures |
+| OpenAI | `https://api.openai.com/v1` | chat, vision, voice (TTS), pictures, hearing (speech recognition) |
 | DeepSeek | `https://api.deepseek.com/v1` | chat |
 | OpenRouter | `https://openrouter.ai/api/v1` | chat, vision |
-| Groq | `https://api.groq.com/openai/v1` | chat, vision, voice (TTS) |
+| Groq | `https://api.groq.com/openai/v1` | chat, vision, voice (TTS), hearing (Whisper) |
 | Mistral | `https://api.mistral.ai/v1` | chat, vision |
 | Ollama Cloud | `https://ollama.com/v1` | chat, vision |
 | Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | chat, vision, pictures |
@@ -71,6 +71,7 @@ enabled where the provider's official documentation confirms them (sources below
 | ElevenLabs | `https://api.elevenlabs.io` | voice (TTS) only (own adapter, not OpenAI-compatible) |
 | LM Studio (section Local) | `http://localhost:1234/v1`, or another computer's address | chat, vision; key optional |
 | Ollama (Local) | `http://localhost:11434/v1`, or another computer's address | chat, vision; no key |
+| My speech server (section Custom) | you type it | voice (TTS) and hearing (speech recognition: speaches, faster-whisper-server, LocalAI); key optional |
 | Custom (OpenAI-compatible) | you type it | any; key optional |
 
 ### Another computer in your home network
@@ -151,10 +152,11 @@ On start the server prints one line to stdout:
 | Endpoint | Purpose |
 |---|---|
 | `GET /health` | `{"status": "ok", "version": "...", "providers": 2}` |
-| `GET /v1/models` | Registered models of every provider: `{id: "<provider id>/<model>", owned_by: "<provider name>", services: ["chat"\|"vision"\|"tts"\|"images"]}`, `free` when the provider reports a zero price; `errors` lists providers whose list failed |
+| `GET /v1/models` | Registered models of every provider: `{id: "<provider id>/<model>", owned_by: "<provider name>", services: ["chat"\|"vision"\|"tts"\|"images"\|"stt"]}`, `free` when the provider reports a zero price; `errors` lists providers whose list failed |
 | `POST /v1/chat/completions` | Routed by the model prefix (model must have `chat`); streaming (SSE) is passed through chunk by chunk |
 | `POST /v1/images/generations` | `{model, prompt, size: "WxH", n, response_format}`; model must have `images`; always answers `{data: [{b64_json}]}` (a URL result is downloaded, https only, no key sent). Timeout 120 s |
 | `POST /v1/audio/speech` | `{model, input, voice, response_format: "mp3"\|"wav", speed?}`; model must have `tts`; the body is the audio (`audio/mpeg` or `audio/wav`). Timeout 120 s |
+| `POST /v1/audio/transcriptions?model=<id>&language=<code>?&prompt=<text>?` | The body is the recording (`audio/wav` or `audio/mpeg`, up to 25 MB); model must have `stt` (Hearing). Sent on as the usual OpenAI multipart request (`file`, `model`, `response_format: json`, `language`, `prompt`); answers `{text}`. X-Pal-Purpose goes on to your own servers only. Timeout 90 s |
 | `GET /v1/audio/voices?model=<id>` | `{data: [{id, name, language?, gender?, preview_url?}]}`: ElevenLabs from its API, OpenAI/Groq/Together from a fixed list, others empty |
 
 Errors use the OpenAI shape `{"error": {"message", "type", "code"}}`, for example

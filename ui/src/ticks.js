@@ -3,11 +3,13 @@
 // service is checked. Nothing is ever ticked on its own: the guessed services are applied only
 // when the user clicks the model's name.
 
-export const SERVICES = ['chat', 'vision', 'tts', 'images'];
-export const SERVICE_LABELS = { chat: 'Chat', vision: 'Vision', tts: 'Voice', images: 'Pictures' };
+export const SERVICES = ['chat', 'vision', 'tts', 'images', 'stt'];
+export const SERVICE_LABELS = { chat: 'Chat', vision: 'Vision', tts: 'Voice', images: 'Pictures', stt: 'Hearing' };
 
 const IMAGE_HINTS = ['flux', 'sdxl', 'stable-diffusion', 'sd3', 'dall-e', 'gpt-image', 'imagen', '-image'];
 const TTS_HINTS = ['tts', 'kokoro', 'eleven', 'orpheus', 'sonic', 'speech'];
+// Speech recognition models (Hearing): checked before the voices, "whisper" names no voice.
+const STT_HINTS = ['whisper', 'transcribe', 'parakeet', 'canary', 'stt'];
 const VISION_HINTS = ['-vl', 'vision', 'gpt-4o', 'gemini', 'llava', 'pixtral', 'gemma3', 'qwen2.5vl', 'qwen3-vl'];
 
 const ordered = (wanted) => SERVICES.filter((s) => wanted.has(s));
@@ -27,6 +29,7 @@ export function guessServices(modelId, allowed = SERVICES) {
   const name = String(modelId || '').toLowerCase();
   let guess;
   if (IMAGE_HINTS.some((h) => name.includes(h))) guess = ['images'];
+  else if (STT_HINTS.some((h) => name.includes(h))) guess = ['stt'];
   else if (TTS_HINTS.some((h) => name.includes(h))) guess = ['tts'];
   else if (VISION_HINTS.some((h) => name.includes(h))) guess = ['chat', 'vision'];
   else guess = ['chat'];

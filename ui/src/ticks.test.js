@@ -42,3 +42,9 @@ test('vision can be ticked wherever chat can (DeepSeek lists chat only)', () => 
     'deepseek-flash': ['chat', 'vision'],
   });
 });
+
+test('speech recognition models are guessed for Hearing', () => {
+  assert.deepEqual(guessServices('whisper-large-v3'), ['stt']);
+  assert.deepEqual(guessServices('Systran/faster-whisper-small', ['tts', 'stt']), ['stt']);
+  assert.deepEqual(allowedServices(['tts', 'stt']), ['tts', 'stt']);
+});
